@@ -27,12 +27,6 @@ from shellswap.gate import (
     reject_chain,
 )
 from shellswap.rules_config import RuleConfig, load_rule_config, save_rule_config
-from shellswap.scenarios import (
-    run_scenario_1_seasonal_surge,
-    run_scenario_2_constraint_safety,
-    run_scenario_3_human_gate,
-    run_scenario_4_no_chain_needed,
-)
 from shellswap.simulation import run_30_day_replay
 from shellswap.solver import (
     ProposedChain,
@@ -51,6 +45,9 @@ from ui_text import (
     NEUTRAL,
     audit_row,
     bin_option_label,
+    decision_move_row,
+    diff_card,
+    diff_row,
     glance_card,
     inject_css,
     log_list,
@@ -67,7 +64,7 @@ from ui_text import (
 
 st.set_page_config(
     page_title="ShellSwap · Warehouse Slotting Console",
-    page_icon=":material/warehouse:",
+    page_icon="🐚",
     layout="wide",
 )
 
@@ -181,6 +178,55 @@ def _render_glance_result(db_path: Path, q: str) -> None:
         st.caption(t("gl_hist_none"))
     else:
         table(hist_df[["id", "timestamp", "action", "approver", "vacancy_bin_id", "net_delta_d_m", "notes"]])
+
+
+def _render_decision_changes(db_path: Path, arow: pd.Series) -> None:
+    """Shows the actual item-to-bin moves recorded on one audit_log row, parsed from its
+    chain_json, with the bins' CURRENT live state alongside -- so 'Inspect decision'
+    answers 'what changed because of this specific Approve/Reject', not just 'what does
+    this bin look like now'."""
+    moves = json.loads(arow["chain_json"])
+    is_approved = str(arow["action"]).upper().startswith("APPROVE")
+    if is_approved:
+        st.success(t("t4_dec_applied", n=len(moves)))
+    else:
+        st.info(t("t4_dec_not_applied", n=len(moves)))
+
+    affected = sorted({m["from_bin"] for m in moves} | {m["to_bin"] for m in moves})
+    sku_ids = sorted({m["sku_id"] for m in moves})
+    conn = get_connection(db_path)
+    try:
+        placeholders = ",".join("?" for _ in affected)
+        bin_rows = conn.execute(
+            f"SELECT bin_id, status, sku_id FROM bins WHERE bin_id IN ({placeholders})",
+            affected,
+        ).fetchall()
+        sku_placeholders = ",".join("?" for _ in sku_ids)
+        sku_rows = conn.execute(
+            f"SELECT sku_id, description FROM skus WHERE sku_id IN ({sku_placeholders})",
+            sku_ids,
+        ).fetchall()
+    finally:
+        conn.close()
+    current_by_bin = {r["bin_id"]: dict(r) for r in bin_rows}
+    desc_by_sku = {r["sku_id"]: r["description"] for r in sku_rows}
+
+    rows_html = "".join(
+        decision_move_row(
+            m["step"],
+            m["sku_id"],
+            str(desc_by_sku.get(m["sku_id"], ""))[:40],
+            m["from_bin"],
+            m["to_bin"],
+            m.get("d_old_m", 0.0),
+            m.get("d_new_m", 0.0),
+            still_in_place=(
+                is_approved and current_by_bin.get(m["to_bin"], {}).get("sku_id") == m["sku_id"]
+            ),
+        )
+        for m in moves
+    )
+    st.markdown(move_list(rows_html), unsafe_allow_html=True)
 
 
 def _render_bin_sku_glance(db_path: Path) -> None:
@@ -361,6 +407,26 @@ def _render_db_proof_panel(key_prefix: str = "") -> None:
         if st.button(t("pf_dismiss"), key=f"{key_prefix}_dismiss_db_proof" if key_prefix else "dismiss_db_proof"):
             st.session_state.pop(proof_key, None)
             st.rerun()
+
+    before_by_bin = {r["bin_id"]: r for r in proof.get("before", [])}
+    after_by_bin = {r["bin_id"]: r for r in proof.get("after", [])}
+    if before_by_bin or after_by_bin:
+        st.caption(t("pf_table_title"))
+        rows_html = "".join(
+            diff_row(
+                bin_id,
+                before_by_bin.get(bin_id, {}).get("sku_id") or t("pf_empty"),
+                after_by_bin.get(bin_id, {}).get("sku_id") or t("pf_empty"),
+                status_word(before_by_bin.get(bin_id, {}).get("status", "")),
+                status_word(after_by_bin.get(bin_id, {}).get("status", "")),
+                before_by_bin.get(bin_id, {}).get("sku_id") != after_by_bin.get(bin_id, {}).get("sku_id"),
+            )
+            for bin_id in proof.get("bin_ids", [])
+        )
+        st.markdown(
+            diff_card((t("pf_col_bin"), t("pf_col_item"), t("pf_col_status")), rows_html),
+            unsafe_allow_html=True,
+        )
 
 
 def _render_vacancy_review(
@@ -864,7 +930,7 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([t("tab1"), t("tab2"), t("tab3"), t("tab4"), t("tab5")])
+    tab1, tab2, tab3, tab4 = st.tabs([t("tab1"), t("tab2"), t("tab3"), t("tab4")])
 
     # ------------------------------------------------------------------
     # TAB 1: SHIFT PLANNER DESK
@@ -1306,52 +1372,9 @@ def main() -> None:
                         f"seed {alt_report['seed']} -> {alt_report['zone_a_fast_day30_shellswap_pct']}%"
                     )
 
-    # ------------------------------------------------------------------
-    # TAB 3: 4 REVIEWER SCENARIOS
+    # TAB 3: FLOORPLAN & AUDIT LOG
     # ------------------------------------------------------------------
     with tab3:
-        st.subheader(t("t3_title"))
-        if st.button(t("t3_run"), type="primary", key="run_scenarios_btn"):
-            with st.spinner(t("t3_spinner")):
-                s1 = run_scenario_1_seasonal_surge(DEFAULT_DB_PATH)
-                s2 = run_scenario_2_constraint_safety(DEFAULT_DB_PATH)
-                s3 = run_scenario_3_human_gate(DEFAULT_DB_PATH)
-                s4 = run_scenario_4_no_chain_needed(DEFAULT_DB_PATH)
-                st.session_state["scenario_results"] = (s1, s2, s3, s4)
-
-        res_tuple = st.session_state.get("scenario_results")
-        if res_tuple and len(res_tuple) == 4:
-            s1, s2, s3, s4 = res_tuple
-            with st.expander(f"{t('t3_pass')} · {s1['scenario']} — {s1['chain_length']} moves, {s1['net_delta_d_m']:+.1f} m/day saved", expanded=True):
-                st.write(s1["plain_summary"])
-                table(pd.DataFrame(s1["moves"]))
-
-            with st.expander(f"{t('t3_pass')} · {s2['scenario']} — Blocked Aisle {s2['blocked_aisle']} & Frozen SKU {s2['injected_frozen_sku']} respected", expanded=True):
-                st.write("Direct unsafe temperature test rejected:", s2["unsafe_temp_rejected"])
-                st.write("Direct blocked aisle test rejected:", s2["unsafe_aisle_rejected"])
-                st.write("Solver result:", s2["plain_summary"])
-                if s2["moves"]:
-                    table(pd.DataFrame(s2["moves"]))
-
-            with st.expander(f"{t('t3_pass')} · {s3['scenario']} — Reject preserves DB; Approve commits & logs", expanded=True):
-                st.write(
-                    f"DB unchanged after Reject: `{s3['db_unchanged_after_reject']}` | "
-                    f"DB updated after Approve: `{s3['db_updated_after_approve']}`"
-                )
-                table(pd.DataFrame(s3["audit_entries"]))
-
-            with st.expander(
-                f"{t('t3_pass')} · {s4['scenario']} — correctly declined at a {s4['move_cost_per_move_m']:,.0f} m/day move cost",
-                expanded=True,
-            ):
-                st.write(s4["plain_summary"])
-        else:
-            st.info(t("t3_empty"))
-
-    # ------------------------------------------------------------------
-    # TAB 4: FLOORPLAN & AUDIT LOG
-    # ------------------------------------------------------------------
-    with tab4:
         st.subheader(t("t4_title"))
         conn = get_connection(DEFAULT_DB_PATH)
         try:
@@ -1463,24 +1486,23 @@ def main() -> None:
                 key="audit_jump_pick",
             )
             if st.button(t("t4_jump_btn"), key="open_glance_btn"):
-                jump_bin = audit_df.loc[audit_df["id"] == jump_id, "vacancy_bin_id"].iloc[0]
                 # Streamlit can't programmatically switch the visible tab, so this result
-                # renders right here instead of asking the planner to go find Tab 1 -- it
-                # also stages the same bin into Tab 1's search box (via the pending-key
-                # handoff in main()) as a convenience if they do switch over.
-                st.session_state["glance_jump_result"] = jump_bin
+                # renders right here instead of asking the planner to go find Tab 1.
+                st.session_state["glance_jump_result"] = int(jump_id)
+                jump_bin = audit_df.loc[audit_df["id"] == jump_id, "vacancy_bin_id"].iloc[0]
                 st.session_state["glance_query_pending"] = jump_bin
 
             jump_result = st.session_state.get("glance_jump_result")
-            if jump_result:
+            if jump_result is not None and jump_result in audit_df["id"].tolist():
                 st.divider()
-                st.caption(t("t4_jump_cap", b=jump_result))
-                _render_glance_result(DEFAULT_DB_PATH, jump_result)
+                jump_row = audit_df.loc[audit_df["id"] == jump_result].iloc[0]
+                st.caption(t("t4_jump_cap", b=jump_row["vacancy_bin_id"]))
+                _render_decision_changes(DEFAULT_DB_PATH, jump_row)
 
     # ------------------------------------------------------------------
-    # TAB 5: LIVE SHIFT PLAYBACK (5 scripted multi-step day scenarios)
+    # TAB 4: LIVE SHIFT PLAYBACK (5 scripted multi-step day scenarios)
     # ------------------------------------------------------------------
-    with tab5:
+    with tab4:
         st.subheader(t("t5_title"))
         st.markdown(t("t5_intro"))
         st.info(t("t5_warn"))

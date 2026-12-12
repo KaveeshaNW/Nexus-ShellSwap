@@ -35,9 +35,8 @@ TEXT: dict[str, dict[str, str]] = {
     # ---- tabs ------------------------------------------------------------------
     "tab1": {"en": "Operations", "si": "මෙහෙයුම්"},
     "tab2": {"en": "Performance", "si": "කාර්ය සාධනය"},
-    "tab3": {"en": "Validation", "si": "තහවුරු කිරීම"},
-    "tab4": {"en": "Layout & Audit", "si": "සැලැස්ම සහ විගණනය"},
-    "tab5": {"en": "Shift Simulation", "si": "සේවා මුර අනුකරණය"},
+    "tab3": {"en": "Layout & Audit", "si": "සැලැස්ම සහ විගණනය"},
+    "tab4": {"en": "Shift Simulation", "si": "සේවා මුර අනුකරණය"},
     # ---- sidebar ---------------------------------------------------------------
     "sb_lang": {"en": "Language", "si": "භාෂාව"},
     "sb_blocked": {"en": "Closed aisles", "si": "වසා ඇති මංතීරු"},
@@ -168,6 +167,16 @@ TEXT: dict[str, dict[str, str]] = {
         "si": "ප්‍රතික්ෂේප විය · වෙනසක් නැත · වාර්තාව #{id}",
     },
     "pf_dismiss": {"en": "Dismiss", "si": "ඉවත් කරන්න"},
+    "pf_table_title": {
+        "en": "Database changes — before vs. after (live read from SQLite)",
+        "si": "දත්ත සමුදාය වෙනස්කම් — පෙර සහ පසු (SQLite වෙතින් සජීවීව කියවා ඇත)",
+    },
+    "pf_empty": {"en": "— empty —", "si": "— හිස් —"},
+    "pf_yes": {"en": "Changed", "si": "වෙනස් විය"},
+    "pf_no": {"en": "No change", "si": "වෙනසක් නැත"},
+    "pf_col_bin": {"en": "Bin", "si": "ස්ථානය"},
+    "pf_col_item": {"en": "SKU before → after", "si": "SKU පෙර → පසු"},
+    "pf_col_status": {"en": "Status before → after", "si": "තත්ත්වය පෙර → පසු"},
     # ---- lookup ----------------------------------------------------------------
     "gl_title": {"en": "Location & item lookup", "si": "ස්ථාන සහ භාණ්ඩ සෙවීම"},
     "gl_input": {"en": "Location or item code", "si": "ස්ථාන හෝ භාණ්ඩ කේතය"},
@@ -207,15 +216,6 @@ TEXT: dict[str, dict[str, str]] = {
     "t2_alt_seed": {"en": "Seed", "si": "බීජය"},
     "t2_alt_run": {"en": "Run comparison", "si": "සැසඳීම ක්‍රියාත්මක කරන්න"},
     "t2_overlay": {"en": "**Fast movers in Zone A · seed comparison**", "si": "**A කලාපයේ වේගවත් භාණ්ඩ · බීජ සැසඳීම**"},
-    # ---- validation ------------------------------------------------------------
-    "t3_title": {"en": "Validation scenarios", "si": "තහවුරු කිරීමේ අවස්ථා"},
-    "t3_run": {"en": "Run all scenarios", "si": "සියලු අවස්ථා ක්‍රියාත්මක කරන්න"},
-    "t3_spinner": {"en": "Running scenarios on isolated copies…", "si": "වෙන් කළ පිටපත් මත අවස්ථා ක්‍රියාත්මක වෙමින්…"},
-    "t3_empty": {
-        "en": "Verifies seasonal surge handling, safety constraints, the approval gate, and the no-move-needed case.",
-        "si": "සෘතුමය ඉල්ලුම් වැඩිවීම, ආරක්ෂක සීමා, අනුමැති ක්‍රියාවලිය සහ ගෙනයාම් අනවශ්‍ය අවස්ථාව තහවුරු කරයි.",
-    },
-    "t3_pass": {"en": "Passed", "si": "සමත්"},
     # ---- layout & audit --------------------------------------------------------
     "t4_title": {"en": "Warehouse layout & audit trail", "si": "ගබඩා සැලැස්ම සහ විගණන සටහන"},
     "t4_heat": {"en": "**Fast-mover placement by aisle and level**", "si": "**මංතීරුව සහ මට්ටම අනුව වේගවත් භාණ්ඩ ස්ථානගත කිරීම**"},
@@ -231,8 +231,21 @@ TEXT: dict[str, dict[str, str]] = {
     "t4_rejected": {"en": "Rejected", "si": "ප්‍රතික්ෂේපයි"},
     "t4_jump": {"en": "Inspect a decision", "si": "තීරණයක් පරීක්ෂා කරන්න"},
     "t4_jump_pick": {"en": "Decision", "si": "තීරණය"},
-    "t4_jump_btn": {"en": "Inspect location", "si": "ස්ථානය පරීක්ෂා කරන්න"},
-    "t4_jump_cap": {"en": "Location {b} · current state and history", "si": "ස්ථානය {b} · වත්මන් තත්ත්වය සහ ඉතිහාසය"},
+    "t4_jump_btn": {"en": "Inspect decision", "si": "තීරණය පරීක්ෂා කරන්න"},
+    "t4_jump_cap": {"en": "Decision on vacancy {b} · moves made", "si": "ස්ථානය {b} පිළිබඳ තීරණය · සිදු කළ මාරුවීම්"},
+    "t4_dec_applied": {
+        "en": "Approved — these {n} move(s) were written to the database.",
+        "si": "අනුමතයි — මෙම මාරුවීම් {n} ක් දත්ත සමුදායට ලිවිණි.",
+    },
+    "t4_dec_not_applied": {
+        "en": "Rejected — these {n} proposed move(s) were NOT applied; the database is unchanged.",
+        "si": "ප්‍රතික්ෂේපයි — මෙම යෝජිත මාරුවීම් {n} ක් අදාළ නොකළේය; දත්ත සමුදාය වෙනස් වී නැත.",
+    },
+    "t4_col_sku": {"en": "SKU", "si": "SKU"},
+    "t4_col_route": {"en": "From → To", "si": "සිට → දක්වා"},
+    "t4_col_dist": {"en": "Distance before → after", "si": "දුර පෙර → පසු"},
+    "t4_still_here": {"en": "Still there now", "si": "තවමත් එහි ඇත"},
+    "t4_moved_again": {"en": "Moved again since", "si": "පසුව නැවත ගෙනයන ලදී"},
     # ---- shift simulation ------------------------------------------------------
     "t5_title": {"en": "Shift simulation", "si": "සේවා මුර අනුකරණය"},
     "t5_intro": {
@@ -339,6 +352,73 @@ def move_list(rows_html: str) -> str:
     return f'<div class="ss-list">{rows_html}</div>'
 
 
+def decision_move_row(
+    step: int, sku_id: str, desc: str, from_bin: str, to_bin: str, d_old: float, d_new: float, still_in_place: bool
+) -> str:
+    """One row of an audited decision's moves: same shape as step_card, plus a chip showing
+    whether the destination bin still holds this SKU today (vs. having been moved again since)."""
+    closer = d_new <= d_old
+    trend = "ss-up" if closer else "ss-down"
+    state_chip = status_chip(
+        t("t4_still_here") if still_in_place else t("t4_moved_again"),
+        "ok" if still_in_place else "neutral",
+    )
+    return (
+        '<div class="ss-move">'
+        f'<div class="ss-idx">{step:02d}</div>'
+        '<div class="ss-item">'
+        f'<div class="ss-name">{html.escape(desc or sku_id)}</div>'
+        f'<div class="ss-code">{html.escape(sku_id)}</div>'
+        "</div>"
+        '<div class="ss-route">'
+        f"{zone_badge(from_bin)}"
+        '<span class="ss-arrow">→</span>'
+        f"{zone_badge(to_bin)}"
+        f"{state_chip}"
+        "</div>"
+        f'<div class="ss-dist {trend}">'
+        f'<div class="ss-dist-lbl">{t("card_dist_lbl")}</div>'
+        f'{t("card_dist", a=f"{d_old:.0f}", b=f"{d_new:.0f}")}'
+        "</div>"
+        "</div>"
+    )
+
+
+def diff_row(bin_id: str, left_before: str, left_after: str, right_before: str, right_after: str, changed: bool) -> str:
+    """One row of a before/after diff card: a bin, its item change and its status change."""
+    chip = status_chip(t("pf_yes"), "ok") if changed else status_chip(t("pf_no"), "neutral")
+    return (
+        '<div class="ss-diff-row">'
+        f"{zone_badge(bin_id)}"
+        '<div class="ss-diff-change">'
+        f'<span class="ss-diff-before">{html.escape(str(left_before))}</span>'
+        '<span class="ss-diff-arrow">→</span>'
+        f'<span class="ss-diff-after">{html.escape(str(left_after))}</span>'
+        "</div>"
+        '<div class="ss-diff-change">'
+        f'<span class="ss-diff-before">{html.escape(str(right_before))}</span>'
+        '<span class="ss-diff-arrow">→</span>'
+        f'<span class="ss-diff-after">{html.escape(str(right_after))}</span>'
+        "</div>"
+        f"{chip}"
+        "</div>"
+    )
+
+
+def diff_card(head_cols: tuple[str, str, str], rows_html: str) -> str:
+    """Liquid-glass card wrapping a set of diff_row entries, with a small column header."""
+    bin_h, left_h, right_h = head_cols
+    return (
+        '<div class="ss-diff">'
+        '<div class="ss-diff-head">'
+        f"<span>{html.escape(bin_h)}</span><span>{html.escape(left_h)}</span>"
+        f"<span>{html.escape(right_h)}</span><span></span>"
+        "</div>"
+        f"{rows_html}"
+        "</div>"
+    )
+
+
 def glance_card(title: str, value: str, sub: str, color: str | None = None) -> str:
     """KPI tile. `color` drives only the small status dot, not the number."""
     dot = f'<span class="ss-dot" style="background:{color};color:{color}"></span>' if color else ""
@@ -361,7 +441,7 @@ def page_header(title: str, subtitle: str, status_text: str, pending: bool) -> s
     return (
         '<div class="ss-header">'
         '<div class="ss-brand">'
-        '<div class="ss-logo">S</div>'
+        '<div class="ss-logo">🐚</div>'
         "<div>"
         f'<div class="ss-title">{html.escape(title)}</div>'
         f'<div class="ss-subtitle">{html.escape(subtitle)}</div>'
@@ -534,7 +614,7 @@ h3 { font-size: 1.15rem !important; font-weight: 600 !important; }
 p, li { color: var(--text); }
 
 /* Shared glass surface */
-.ss-header, .ss-kpi, .ss-list, .ss-audit, .ss-log,
+.ss-header, .ss-kpi, .ss-list, .ss-audit, .ss-log, .ss-diff,
 [data-testid="stExpander"] details, [data-testid="stMetric"] {
     background: var(--glass) !important;
     -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
@@ -635,7 +715,8 @@ hr { border-color: var(--line) !important; }
 .ss-logo { width: 40px; height: 40px; border-radius: 12px; color: #fff;
            background: linear-gradient(145deg, #FF7A7A 0%, #E63737 100%);
            box-shadow: 0 6px 18px rgba(255,75,75,0.35), inset 0 1px 0 rgba(255,255,255,0.35);
-           display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.1rem; }
+           display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.35rem;
+           line-height: 1; }
 .ss-title { font-size: 1.4rem; font-weight: 700; color: var(--ink); line-height: 1.2; }
 .ss-subtitle { font-size: 0.85rem; color: var(--muted); }
 .ss-pill { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.9rem;
@@ -684,6 +765,21 @@ hr { border-color: var(--line) !important; }
 .ss-chip { font-size: 0.72rem; font-weight: 600; padding: 0.14rem 0.55rem; border-radius: 999px; }
 .ss-chip-ok { color: var(--good); background: rgba(33,195,84,0.14); }
 .ss-chip-bad { color: var(--bad); background: rgba(255,75,75,0.14); }
+.ss-chip-neutral { color: var(--muted); background: rgba(255,255,255,0.07); }
+
+/* Before/after diff rows (DB proof panel, Inspect decision) */
+.ss-diff { margin: 0.5rem 0 0.9rem; overflow: hidden; }
+.ss-diff-row { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.5fr) minmax(0, 1.2fr) auto;
+               gap: 0.8rem; align-items: center; padding: 0.7rem 1.1rem; border-bottom: 1px solid var(--line); }
+.ss-diff-row:last-child { border-bottom: none; }
+.ss-diff-row:hover { background: rgba(255,255,255,0.03); }
+.ss-diff-change { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; min-width: 0; }
+.ss-diff-before { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-diff-after { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ss-diff-arrow { color: var(--faint); font-weight: 600; flex: none; }
+.ss-diff-head { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.5fr) minmax(0, 1.2fr) auto;
+                gap: 0.8rem; padding: 0.5rem 1.1rem; font-size: 0.68rem; font-weight: 700;
+                text-transform: uppercase; letter-spacing: .05em; color: var(--faint); border-bottom: 1px solid var(--line); }
 .ss-audit { margin-bottom: 0.8rem; overflow: hidden; }
 .ss-arow { display: grid; grid-template-columns: 3rem 6rem 8rem 1fr auto; gap: 0.8rem; align-items: center;
            padding: 0.6rem 1.1rem; border-bottom: 1px solid var(--line); font-size: 0.86rem; }
