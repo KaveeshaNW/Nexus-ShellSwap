@@ -35,11 +35,17 @@ TEXT: dict[str, dict[str, str]] = {
     # ---- tabs ------------------------------------------------------------------
     "tab1": {"en": "Operations", "si": "මෙහෙයුම්"},
     "tab2": {"en": "Performance", "si": "කාර්ය සාධනය"},
+    "tab_stress": {"en": "Stress Tests", "si": "ආතති පරීක්ෂණ"},
     "tab3": {"en": "Layout & Audit", "si": "සැලැස්ම සහ විගණනය"},
     "tab4": {"en": "Shift Simulation", "si": "සේවා මුර අනුකරණය"},
     # ---- sidebar ---------------------------------------------------------------
     "sb_lang": {"en": "Language", "si": "භාෂාව"},
     "sb_blocked": {"en": "Closed aisles", "si": "වසා ඇති මංතීරු"},
+    "sb_pos_link": {"en": "🛒 Open POS / Inventory Desk", "si": "🛒 විකුණුම් සහ තොග කවුළුව විවෘත කරන්න"},
+    "sb_pos_cap": {
+        "en": "Opens the POS / Inventory Desk in a new tab (shares the live warehouse DB both locally and when hosted). Record a sale there, then return here to review the triggered vacancy.",
+        "si": "විකුණුම් සහ තොග කවුළුව නව ටැබයක විවෘත කරයි (දේශීයව සහ සජීවීව එකම දත්ත ගබඩාව භාවිතා කරයි). එහි විකුණුමක් සටහන් කර මෙහි සැලසුම සමාලෝචනය කරන්න.",
+    },
     "sb_manager": {"en": "Administration", "si": "පරිපාලනය"},
     "sb_seed": {"en": "Simulation seed", "si": "අනුකරණ බීජය"},
     "sb_move_cost": {"en": "Move cost (m/day equivalent)", "si": "ගෙනයාමේ පිරිවැය (දිනකට මීටර් සමාන)"},
@@ -216,6 +222,58 @@ TEXT: dict[str, dict[str, str]] = {
     "t2_alt_seed": {"en": "Seed", "si": "බීජය"},
     "t2_alt_run": {"en": "Run comparison", "si": "සැසඳීම ක්‍රියාත්මක කරන්න"},
     "t2_overlay": {"en": "**Fast movers in Zone A · seed comparison**", "si": "**A කලාපයේ වේගවත් භාණ්ඩ · බීජ සැසඳීම**"},
+    "t2_what_changed": {
+        "en": "**What changed over 30 days:** {vac} vacancies opened → **{chains} swap chains** approved (**{moves} pallet moves**), {no_chain} declined as unprofitable. Total pick walking saved: **{km} km**.",
+        "si": "**දින 30 තුළ සිදු වූ වෙනස්කම්:** පුරප්පාඩු {vac} ක් → **සැලසුම් {chains}** ක් අනුමත විය (**ගෙනයාම් {moves}**), {no_chain} ක් ප්‍රතික්ෂේප විය. මුළු ඉතිරි වූ ගමන් දුර: **කි.මී. {km}**.",
+    },
+    "t2_zone_mig": {"en": "Zone migration (Day 0 → Day 30)", "si": "කලාප මාරුවීම (0 වන දිනය → 30 වන දිනය)"},
+    "t2_zone_mig_cap": {
+        "en": "Shows how top-20% fast-moving SKUs physically migrated from back zones (C/D) into Zone A over the 30-day replay.",
+        "si": "දින 30 ප්‍රතිධාවනය තුළ වේගවත් භාණ්ඩ පසුපස කලාපවලින් (C/D) A කලාපය වෙත මාරු වූ ආකාරය පෙන්වයි.",
+    },
+    "t2_day_insp": {"en": "Day-by-day activity inspector", "si": "දිනපතා ක්‍රියාකාරකම් පරීක්ෂකය"},
+    "t2_day_insp_cap": {
+        "en": "Pick any simulated day to inspect the exact vacancies, swap chains, and pallet moves executed on that day.",
+        "si": "එදින සිදු වූ පුරප්පාඩු, සැලසුම් සහ ගෙනයාම් පරීක්ෂා කිරීමට ඕනෑම දිනයක් තෝරන්න.",
+    },
+    "t2_day_pick": {"en": "Inspect day", "si": "පරීක්ෂා කරන දිනය"},
+    "t2_live_day": {
+        "en": "Day {d}/{t} ({date}) · {vac} vacancies → {ch} chains ({mv} moves) · Zone A fast movers: {za}% (baseline {ctrl}%) · Saved {saved} m today",
+        "si": "දිනය {d}/{t} ({date}) · පුරප්පාඩු {vac} → සැලසුම් {ch} (ගෙනයාම් {mv}) · A කලාපය: {za}% (මූලික {ctrl}%) · අද ඉතිරිය මී. {saved}",
+    },
+    "t2_stale_cache": {
+        "en": "This cached report was created before detailed day-by-day logging was added. Click **Run 30-day replay** above to generate full zone migration and per-day move logs.",
+        "si": "සවිස්තරාත්මක දිනපතා සටහන් බැලීමට ඉහත **දින 30 ප්‍රතිධාවනය** ක්ලික් කරන්න.",
+    },
+    # ---- stress tests ----------------------------------------------------------
+    "ts_title": {"en": "Stress & exception testing", "si": "ආතති සහ විශේෂ අවස්ථා පරීක්ෂණ"},
+    "ts_intro": {
+        "en": "Run each stress replay or targeted safety check **individually** — each test runs on an isolated copy of the warehouse and reports **Input, Baseline, Result, and Metric**.",
+        "si": "සෑම ආතති හෝ ආරක්ෂක පරීක්ෂණයක්ම **වෙන වෙනම** ක්‍රියාත්මක කරන්න — සෑම පරීක්ෂණයක්ම වෙනම ගබඩා පිටපතක ධාවනය වේ.",
+    },
+    "ts_sec_replays": {"en": "30-day stress replays (ShellSwap vs. Baseline)", "si": "දින 30 ආතති ප්‍රතිධාවන (ShellSwap සහ මූලික තත්ත්වය)"},
+    "ts_sec_checks": {"en": "Targeted exception & safety checks (isolated DB clones)", "si": "විශේෂ අවස්ථා සහ ආරක්ෂක පරීක්ෂණ"},
+    "ts_a_title": {"en": "Stress A · +30% Order Surge & Blocked Zone A Aisles (1–2)", "si": "ආතති A · +30% ඇණවුම් වැඩිවීම සහ A කලාපයේ මංතීරු 1–2 වැසීම"},
+    "ts_a_desc": {
+        "en": "Simulates a **+30% order surge**, **7–10 vacancies/day**, and **40% of Zone A closed** (Aisles 1 & 2 blocked for maintenance). Tests whether ShellSwap adapts around closures with zero violations.",
+        "si": "+30% ඇණවුම් වැඩිවීමක් සහ A කලාපයේ මංතීරු 1–2 වසා ඇති විට ආරක්ෂිතව ක්‍රියාත්මක වේදැයි පරීක්ෂා කරයි.",
+    },
+    "ts_a_btn": {"en": "Run Stress A (+30% Surge & Blocked Aisles)", "si": "ආතති A ධාවනය කරන්න"},
+    "ts_b_title": {"en": "Stress B · 30% Noisy Demand + 10% Missing Stock Records", "si": "ආතති B · 30% දෝෂ සහිත ඉල්ලුම + 10% අතුරුදහන් තොග වාර්තා"},
+    "ts_b_desc": {
+        "en": "Corrupts solver velocity inputs on **30% of SKUs** (0.1×–2.5× noise) and zeroes out **10% of SKUs** as missing stock records — while evaluating walking distance against **true ground-truth demand**.",
+        "si": "දෝෂ සහිත දත්ත සහ අතුරුදහන් තොග වාර්තා යටතේ සත්‍ය ඉල්ලුමට සාපේක්ෂව කාර්ය සාධනය පරීක්ෂා කරයි.",
+    },
+    "ts_b_btn": {"en": "Run Stress B (Noisy Demand & Missing Records)", "si": "ආතති B ධාවනය කරන්න"},
+    "ts_c1_title": {"en": "Check 1 · Seasonal Peak Surge (3–5 Move Chain)", "si": "පරීක්ෂණය 1 · උච්ච සමය (ගෙනයාම් 3–5)"},
+    "ts_c1_btn": {"en": "Run Check 1", "si": "පරීක්ෂණය 1 ධාවනය"},
+    "ts_c2_title": {"en": "Check 2 · Constraint Safety (Frozen SKU Spike + Blocked Aisle 1)", "si": "පරීක්ෂණය 2 · ආරක්ෂක නීති (ශීතකළ භාණ්ඩ + වසා ඇති මංතීරුව)"},
+    "ts_c2_btn": {"en": "Run Check 2", "si": "පරීක්ෂණය 2 ධාවනය"},
+    "ts_c3_title": {"en": "Check 3 · Human Gate Atomicity (Reject vs. Approve)", "si": "පරීක්ෂණය 3 · මානව අනුමැතිය (ප්‍රතික්ෂේප සහ අනුමත)"},
+    "ts_c3_btn": {"en": "Run Check 3", "si": "පරීක්ෂණය 3 ධාවනය"},
+    "ts_c4_title": {"en": "Check 4 · 'No Chain' Under Prohibitive Move Cost", "si": "පරීක්ෂණය 4 · අධික පිරිවැය යටතේ සැලසුම් ප්‍රතික්ෂේප කිරීම"},
+    "ts_c4_btn": {"en": "Run Check 4", "si": "පරීක්ෂණය 4 ධාවනය"},
+    "ts_not_run": {"en": "Not run yet — click the button above to test this scenario.", "si": "තවම ධාවනය කර නැත — පරීක්ෂා කිරීමට ඉහත බොත්තම ක්ලික් කරන්න."},
     # ---- layout & audit --------------------------------------------------------
     "t4_title": {"en": "Warehouse layout & audit trail", "si": "ගබඩා සැලැස්ම සහ විගණන සටහන"},
     "t4_heat": {"en": "**Fast-mover placement by aisle and level**", "si": "**මංතීරුව සහ මට්ටම අනුව වේගවත් භාණ්ඩ ස්ථානගත කිරීම**"},

@@ -15,6 +15,7 @@ Run it alongside the main app on a different port:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -23,8 +24,6 @@ import streamlit as st
 from shellswap.db import DEFAULT_DB_PATH, get_connection, init_schema
 from shellswap.gate import hold_vacancy_bin
 from shellswap.warehouse_gen import initialize_warehouse_db
-
-st.set_page_config(page_title="ShellSwap · POS / Inventory", page_icon="🛒", layout="wide")
 
 
 def ensure_db_ready(db_path: Path, seed: int = 42) -> None:
@@ -39,10 +38,25 @@ def ensure_db_ready(db_path: Path, seed: int = 42) -> None:
             conn.close()
 
 
-def main() -> None:
-    ensure_db_ready(DEFAULT_DB_PATH)
+def render_pos_desk(back_url: str | None = None) -> None:
+    """Render the Inventory & Sales Desk UI against the shared SQLite warehouse DB.
 
-    st.title("🛒 Inventory & Sales Desk (Demo)")
+    Can be invoked either standalone (`streamlit run pos_app.py --server.port 8502`)
+    or via the built-in `/?view=pos` route inside `app.py` (works locally and hosted).
+    """
+    ensure_db_ready(DEFAULT_DB_PATH)
+    resolved_back_url = back_url or os.environ.get("SHELLSWAP_APP_URL", "http://localhost:8501")
+
+    head_c1, head_c2 = st.columns([4, 1])
+    with head_c1:
+        st.title("🛒 Inventory & Sales Desk (Demo)")
+    with head_c2:
+        st.write("")
+        st.link_button(
+            "🐚 Back to ShellSwap Console",
+            url=resolved_back_url,
+            width="stretch",
+        )
     st.caption(
         "Stand-in for the warehouse's real POS / WMS system -- reads and writes the "
         "**same SQLite database** as the ShellSwap Planner Dashboard "
@@ -138,6 +152,11 @@ def main() -> None:
         st.caption("No sales recorded yet.")
     else:
         st.dataframe(sales_df, width="stretch", hide_index=True)
+
+
+def main() -> None:
+    st.set_page_config(page_title="ShellSwap · POS / Inventory", page_icon="🛒", layout="wide")
+    render_pos_desk()
 
 
 if __name__ == "__main__":

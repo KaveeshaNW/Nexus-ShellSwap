@@ -27,7 +27,17 @@ from shellswap.gate import (
     reject_chain,
 )
 from shellswap.rules_config import RuleConfig, load_rule_config, save_rule_config
-from shellswap.simulation import run_30_day_replay
+from shellswap.scenarios import (
+    run_scenario_1_seasonal_surge,
+    run_scenario_2_constraint_safety,
+    run_scenario_3_human_gate,
+    run_scenario_4_no_chain_needed,
+)
+from shellswap.simulation import (
+    run_30_day_replay,
+    run_stress_noisy_and_missing_records,
+    run_stress_surge_and_blocked_aisles,
+)
 from shellswap.solver import (
     ProposedChain,
     RelocationChainProposal,
@@ -62,9 +72,10 @@ from ui_text import (
     traffic_color,
 )
 
+_IS_POS_VIEW = st.query_params.get("view") == "pos"
 st.set_page_config(
-    page_title="ShellSwap · Warehouse Slotting Console",
-    page_icon="🐚",
+    page_title="ShellSwap · POS / Inventory" if _IS_POS_VIEW else "ShellSwap · Warehouse Slotting Console",
+    page_icon="🛒" if _IS_POS_VIEW else "🐚",
     layout="wide",
 )
 
@@ -185,12 +196,14 @@ def _render_decision_changes(db_path: Path, arow: pd.Series) -> None:
     chain_json, with the bins' CURRENT live state alongside -- so 'Inspect decision'
     answers 'what changed because of this specific Approve/Reject', not just 'what does
     this bin look like now'."""
-    moves = json.loads(arow["chain_json"])
+    moves = json.loads(arow["chain_json"]) if arow.get("chain_json") else []
     is_approved = str(arow["action"]).upper().startswith("APPROVE")
     if is_approved:
         st.success(t("t4_dec_applied", n=len(moves)))
     else:
         st.info(t("t4_dec_not_applied", n=len(moves)))
+    if not moves:
+        return
 
     affected = sorted({m["from_bin"] for m in moves} | {m["to_bin"] for m in moves})
     sku_ids = sorted({m["sku_id"] for m in moves})
@@ -514,7 +527,6 @@ def _render_vacancy_review(
                 st.session_state.pop(k("active_vacancy"), None)
                 st.session_state.pop(k("external_trigger"), None)
                 st.session_state[k("last_decision")] = ("APPROVE", audit_id, active_vac, len(active_chain.moves))
-                st.success(f"Chain committed atomically! Audit Log ID #{audit_id} recorded.")
             except StaleStateError as exc:
                 st.error(str(exc))
             finally:
@@ -546,7 +558,6 @@ def _render_vacancy_review(
                 st.session_state.pop(k("active_vacancy"), None)
                 st.session_state.pop(k("external_trigger"), None)
                 st.session_state[k("last_decision")] = ("REJECT", audit_id, active_vac, len(active_chain.moves))
-                st.info(f"Rejected. Database bin assignments unchanged (Audit Log ID #{audit_id}).")
             finally:
                 conn.close()
             st.rerun()
@@ -721,7 +732,6 @@ def _do_reloc_approve(db_path, proposal, approver_name, blocked_aisles, rule_con
         }
         st.session_state.pop("active_relocation", None)
         st.session_state.pop("relocation_not_found_bin", None)
-        st.success(f"Relocation committed! Audit Log ID #{audit_id} recorded.")
     except StaleStateError as exc:
         st.error(str(exc))
     finally:
@@ -749,11 +759,279 @@ def _do_reloc_reject(db_path, proposal, approver_name, mirror_dir, affected) -> 
         conn.close()
     st.session_state.pop("active_relocation", None)
     st.session_state.pop("relocation_not_found_bin", None)
-    st.info(f"Rejected. Database bin assignments unchanged (Audit Log ID #{audit_id}).")
     st.rerun()
 
 
+def _run_replay_with_live_progress(runner_fn, **kwargs) -> dict:
+    """Execute a 30-day replay while streaming live day-by-day progress & events to the UI."""
+    progress_bar = st.progress(0.0, text="Training demand model on 90-day pick history…")
+    status_box = st.empty()
+    log_box = st.empty()
+    recent_lines: list[str] = []
+
+    def _on_day(info: dict) -> None:
+        frac = min(1.0, info["day_num"] / max(1, info["total_days"]))
+        line = t(
+            "t2_live_day",
+            d=info["day_num"],
+            t=info["total_days"],
+            date=info["date"],
+            vac=info["vacancies_triggered"],
+            ch=info["chains_proposed"],
+            mv=info["moves_executed"],
+            za=f"{info['zone_a_fast_pct']:.1f}",
+            ctrl=f"{info['control_zone_a_fast_pct']:.1f}",
+            saved=f"{info['travel_saved_m']:,.0f}",
+        )
+        progress_bar.progress(frac, text=line)
+        status_box.caption(
+            f"Running totals: **{info['cum_chains']} chains** · **{info['cum_moves']} pallet moves** · "
+            f"**{info['cum_travel_saved_m'] / 1000.0:,.1f} km** cumulative travel saved vs. baseline"
+        )
+        recent_lines.append(line)
+        log_box.markdown(log_list(list(reversed(recent_lines[-6:]))), unsafe_allow_html=True)
+
+    conn = get_connection(DEFAULT_DB_PATH)
+    try:
+        rep = runner_fn(conn, on_day_complete=_on_day, **kwargs)
+        result = rep.to_dict()
+    finally:
+        conn.close()
+
+    progress_bar.progress(1.0, text=t("t2_done"))
+    return result
+
+
+def _render_replay_results(
+    report_dict: dict,
+    skus_df: pd.DataFrame,
+    *,
+    key_prefix: str,
+    show_model_details: bool = True,
+) -> None:
+    """Render full transparent replay results: KPIs, narrative, charts, zone migration & day inspector."""
+    fast30 = float(report_dict["zone_a_fast_day30_shellswap_pct"])
+    travel30 = float(report_dict["day30_travel_reduction_pct"])
+    effort = float(report_dict["planner_effort_hrs_per_week"])
+    violations = int(report_dict["rule_violations"])
+    ok_c, bad_c = GOOD, BAD
+    k1, k2, k3, k4 = st.columns(4)
+    k1.markdown(
+        glance_card(
+            t("t2_k1"),
+            f"{fast30:g}%",
+            t("t2_k1_sub", a=report_dict["zone_a_fast_day0_pct"]),
+            ok_c if fast30 >= float(report_dict["zone_a_fast_day0_pct"]) + 10 else bad_c,
+        ),
+        unsafe_allow_html=True,
+    )
+    k2.markdown(
+        glance_card(
+            t("t2_k2"),
+            f"{travel30:g}%",
+            t("t2_k2_sub", c=report_dict["cumulative_travel_reduction_pct"]),
+            ok_c if travel30 > 10 else bad_c,
+        ),
+        unsafe_allow_html=True,
+    )
+    k3.markdown(
+        glance_card(
+            t("t2_k3"),
+            t("t2_k3_val", h=f"{effort:g}"),
+            t("t2_k3_sub"),
+            ok_c if effort < 2.0 else bad_c,
+        ),
+        unsafe_allow_html=True,
+    )
+    k4.markdown(
+        glance_card(
+            t("t2_k4"),
+            f"{violations}",
+            t("t2_k4_sub", n=report_dict["total_chains_proposed"]),
+            ok_c if violations == 0 else bad_c,
+        ),
+        unsafe_allow_html=True,
+    )
+
+    series_df = pd.DataFrame(report_dict["daily_series"])
+    total_vac = int(series_df["vacancies_triggered"].sum()) if not series_df.empty else 0
+    total_moves = int(report_dict.get("total_moves_executed", 0))
+    total_saved_m = float(
+        report_dict.get(
+            "total_travel_saved_m",
+            float((series_df["control_travel_m"] - series_df["shellswap_travel_m"]).sum())
+            if not series_df.empty
+            else 0.0,
+        )
+    )
+    if total_moves > 0 or report_dict.get("day_events"):
+        st.info(
+            t(
+                "t2_what_changed",
+                vac=total_vac,
+                chains=report_dict["total_chains_proposed"],
+                moves=total_moves,
+                no_chain=report_dict["total_no_chain"],
+                km=f"{total_saved_m / 1000.0:,.1f}",
+            )
+        )
+    else:
+        st.warning(t("t2_stale_cache"))
+
+    ch1, ch2 = st.columns(2)
+    with ch1:
+        subhead(t("t2_c1"))
+        st.line_chart(
+            series_df.set_index("day_idx")[
+                ["shellswap_zone_a_fast_pct", "control_zone_a_fast_pct"]
+            ].rename(
+                columns={
+                    "shellswap_zone_a_fast_pct": t("t2_with"),
+                    "control_zone_a_fast_pct": t("t2_without"),
+                }
+            ),
+            color=[ACCENT, NEUTRAL],
+        )
+    with ch2:
+        subhead(t("t2_c2"))
+        st.line_chart(
+            series_df.set_index("day_idx")[
+                ["shellswap_travel_m", "control_travel_m"]
+            ].rename(
+                columns={
+                    "shellswap_travel_m": t("t2_with"),
+                    "control_travel_m": t("t2_without"),
+                }
+            ),
+            color=[ACCENT, NEUTRAL],
+        )
+
+    # Zone Migration (Before vs After Day 0 -> Day 30)
+    z_before = report_dict.get("zone_summary_before")
+    z_after = report_dict.get("zone_summary_after")
+    if z_before and z_after:
+        subhead(t("t2_zone_mig"))
+        st.caption(t("t2_zone_mig_cap"))
+        after_map = {r["zone"]: r for r in z_after}
+        mig_rows = []
+        for rb in z_before:
+            ra = after_map.get(rb["zone"], rb)
+            delta_bins = int(ra["fast_mover_bins"]) - int(rb["fast_mover_bins"])
+            mig_rows.append(
+                {
+                    "Zone": f"Zone {rb['zone']}",
+                    "Total Bins": rb["total_bins"],
+                    "Blocked Bins": rb.get("blocked_bins", 0),
+                    "Fast Movers (Day 0)": f"{rb['fast_mover_bins']} ({rb['fast_mover_share_pct']}%)",
+                    "Fast Movers (Day 30)": f"{ra['fast_mover_bins']} ({ra['fast_mover_share_pct']}%)",
+                    "Net Change": f"{delta_bins:+d} bins",
+                }
+            )
+        table(pd.DataFrame(mig_rows))
+
+    # Day-by-Day Activity Inspector
+    day_events = report_dict.get("day_events")
+    if day_events:
+        with st.expander(t("t2_day_insp"), expanded=False):
+            st.caption(t("t2_day_insp_cap"))
+            day_labels = {
+                ev["day_num"]: (
+                    f"Day {ev['day_num']:02d} ({ev['date']}) · {ev['vacancies_triggered']} vacancies · "
+                    f"{ev['chains_proposed']} chains ({ev['moves_executed']} moves) · "
+                    f"Zone A: {ev['zone_a_fast_pct']:.1f}% · Saved {ev['travel_saved_m']:,.0f} m"
+                )
+                for ev in day_events
+            }
+            chosen_day = st.selectbox(
+                t("t2_day_pick"),
+                options=[ev["day_num"] for ev in day_events],
+                format_func=lambda d: day_labels[d],
+                key=f"{key_prefix}_day_insp_pick",
+            )
+            ev = next(e for e in day_events if e["day_num"] == chosen_day)
+            sku_desc_map = dict(zip(skus_df["sku_id"], skus_df["description"]))
+            for idx, ch in enumerate(ev.get("chains", []), start=1):
+                if ch["outcome"] == "no_chain":
+                    st.caption(
+                        f"Vacancy #{idx} · `{ch['vacancy_bin']}` (Zone {ch['vacancy_zone']}): "
+                        "No beneficial chain — left unchanged."
+                    )
+                    continue
+                st.markdown(
+                    f"**Vacancy #{idx} · `{ch['vacancy_bin']}` (Zone {ch['vacancy_zone']})** — "
+                    f"{ch['moves_count']} moves · travel saved `{ch['net_delta_d_m']:+.1f} m/day` "
+                    f"(move cost `{ch['move_cost_m']:.1f} m/day`)"
+                )
+                st.markdown(
+                    move_list(
+                        "".join(
+                            step_card(
+                                mv["step"],
+                                mv["sku_id"],
+                                str(sku_desc_map.get(mv["sku_id"], ""))[:40],
+                                mv["from_bin"],
+                                mv["to_bin"],
+                                mv["d_old_m"],
+                                mv["d_new_m"],
+                            )
+                            for mv in ch["moves"]
+                        )
+                    ),
+                    unsafe_allow_html=True,
+                )
+
+    if show_model_details:
+        with st.expander(t("t2_details")):
+            st.markdown(t("t2_model"))
+            mc = report_dict["model_comparison"]
+            table(
+                pd.DataFrame(
+                    [
+                        {
+                            "Model": "Gradient Boosted Regressor (scikit-learn)",
+                            "MAE": mc["gbr_mae"],
+                            "RMSE": mc["gbr_rmse"],
+                            "Top-800 Fast-Mover Recall": f"{mc['gbr_top800_recall'] * 100:.2f}%",
+                        },
+                        {
+                            "Model": "14-Day Moving Average Baseline",
+                            "MAE": mc["ma_mae"],
+                            "RMSE": mc["ma_rmse"],
+                            "Top-800 Fast-Mover Recall": f"{mc['ma_top800_recall'] * 100:.2f}%",
+                        },
+                    ]
+                )
+            )
+            st.download_button(
+                t("t2_download"),
+                data=series_df.to_csv(index=False).encode("utf-8"),
+                file_name=f"shellswap_{key_prefix}_kpi_series_seed{report_dict['seed']}.csv",
+                mime="text/csv",
+                key=f"{key_prefix}_dl_csv",
+            )
+
+
+def _get_pos_app_url() -> str:
+    """Resolve the POS / Inventory Desk URL (env var -> Streamlit secrets -> built-in /?view=pos)."""
+    env_url = os.environ.get("SHELLSWAP_POS_URL", "").strip()
+    if env_url:
+        return env_url
+    try:
+        secret_url = str(st.secrets.get("POS_APP_URL", "")).strip()
+        if secret_url:
+            return secret_url
+    except Exception:
+        pass
+    return "/?view=pos"
+
+
 def main() -> None:
+    if st.query_params.get("view") == "pos":
+        from pos_app import render_pos_desk
+
+        render_pos_desk(back_url="/")
+        return
+
     ensure_db_ready(DEFAULT_DB_PATH, seed=42)
     ensure_db_ready(TAB5_DB_PATH, seed=42)
 
@@ -784,6 +1062,9 @@ def main() -> None:
             key="blocked_aisles_input",
         )
         blocked_aisles = set(blocked_aisle_input)
+
+        st.link_button(t("sb_pos_link"), url=_get_pos_app_url(), width="stretch")
+        st.caption(t("sb_pos_cap"))
 
         with st.expander(t("sb_manager")):
             seed = st.number_input(
@@ -930,7 +1211,9 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    tab1, tab2, tab3, tab4 = st.tabs([t("tab1"), t("tab2"), t("tab3"), t("tab4")])
+    tab1, tab2, tab_stress, tab3, tab4 = st.tabs(
+        [t("tab1"), t("tab2"), t("tab_stress"), t("tab3"), t("tab4")]
+    )
 
     # ------------------------------------------------------------------
     # TAB 1: SHIFT PLANNER DESK
@@ -1214,7 +1497,7 @@ def main() -> None:
         _render_bin_sku_glance(DEFAULT_DB_PATH)
 
     # ------------------------------------------------------------------
-    # TAB 2: 30-DAY KPI REPLAY
+    # TAB 2: 30-DAY KPI REPLAY (Normal Conditions)
     # ------------------------------------------------------------------
     with tab2:
         st.subheader(t("t2_title"))
@@ -1222,19 +1505,16 @@ def main() -> None:
         replay_cache = DEFAULT_PROCESSED_DIR / "replay_report.json"
 
         if st.button(t("t2_run"), type="primary", key="run_replay_btn", help="Run Fresh 30-Day Seeded Replay"):
-            with st.spinner(t("t2_spinner")):
-                conn = get_connection(DEFAULT_DB_PATH)
-                try:
-                    rep = run_30_day_replay(
-                        conn,
-                        seed=int(seed),
-                        move_cost_per_move_m=float(move_cost_m),
-                        save_report_path=replay_cache,
-                    )
-                    report_dict = rep.to_dict()
-                finally:
-                    conn.close()
+            report_dict = _run_replay_with_live_progress(
+                run_30_day_replay,
+                seed=int(seed),
+                move_cost_per_move_m=float(move_cost_m),
+                save_report_path=replay_cache,
+            )
+            st.session_state["normal_replay_report"] = report_dict
             st.success(t("t2_done"))
+        elif st.session_state.get("normal_replay_report") is not None:
+            report_dict = st.session_state["normal_replay_report"]
         elif replay_cache.exists():
             report_dict = json.loads(replay_cache.read_text(encoding="utf-8"))
         else:
@@ -1243,112 +1523,20 @@ def main() -> None:
         if report_dict is None:
             st.info(t("t2_empty"))
         else:
-            fast30 = float(report_dict["zone_a_fast_day30_shellswap_pct"])
-            travel30 = float(report_dict["day30_travel_reduction_pct"])
-            effort = float(report_dict["planner_effort_hrs_per_week"])
-            violations = int(report_dict["rule_violations"])
-            ok_c, bad_c = GOOD, BAD
-            k1, k2, k3, k4 = st.columns(4)
-            k1.markdown(
-                glance_card(
-                    t("t2_k1"), f"{fast30:g}%", t("t2_k1_sub", a=report_dict["zone_a_fast_day0_pct"]),
-                    ok_c if fast30 > 80 else bad_c,
-                ),
-                unsafe_allow_html=True,
-            )
-            k2.markdown(
-                glance_card(
-                    t("t2_k2"), f"{travel30:g}%", t("t2_k2_sub", c=report_dict["cumulative_travel_reduction_pct"]),
-                    ok_c if travel30 > 10 else bad_c,
-                ),
-                unsafe_allow_html=True,
-            )
-            k3.markdown(
-                glance_card(
-                    t("t2_k3"), t("t2_k3_val", h=f"{effort:g}"), t("t2_k3_sub"),
-                    ok_c if effort < 1.5 else bad_c,
-                ),
-                unsafe_allow_html=True,
-            )
-            k4.markdown(
-                glance_card(
-                    t("t2_k4"), f"{violations}", t("t2_k4_sub", n=report_dict["total_chains_proposed"]),
-                    ok_c if violations == 0 else bad_c,
-                ),
-                unsafe_allow_html=True,
-            )
+            _render_replay_results(report_dict, skus_df, key_prefix="normal", show_model_details=True)
 
             series_df = pd.DataFrame(report_dict["daily_series"])
-            ch1, ch2 = st.columns(2)
-            with ch1:
-                subhead(t("t2_c1"))
-                st.line_chart(
-                    series_df.set_index("day_idx")[
-                        ["shellswap_zone_a_fast_pct", "control_zone_a_fast_pct"]
-                    ].rename(
-                        columns={
-                            "shellswap_zone_a_fast_pct": t("t2_with"),
-                            "control_zone_a_fast_pct": t("t2_without"),
-                        }
-                    ),
-                    color=[ACCENT, NEUTRAL],
-                )
-            with ch2:
-                subhead(t("t2_c2"))
-                st.line_chart(
-                    series_df.set_index("day_idx")[
-                        ["shellswap_travel_m", "control_travel_m"]
-                    ].rename(
-                        columns={
-                            "shellswap_travel_m": t("t2_with"),
-                            "control_travel_m": t("t2_without"),
-                        }
-                    ),
-                    color=[ACCENT, NEUTRAL],
-                )
-
-            with st.expander(t("t2_details")):
-                st.markdown(t("t2_model"))
-                mc = report_dict["model_comparison"]
-                table(pd.DataFrame(
-                        [
-                            {
-                                "Model": "Gradient Boosted Regressor (scikit-learn)",
-                                "MAE": mc["gbr_mae"],
-                                "RMSE": mc["gbr_rmse"],
-                                "Top-800 Fast-Mover Recall": f"{mc['gbr_top800_recall'] * 100:.2f}%",
-                            },
-                            {
-                                "Model": "14-Day Moving Average Baseline",
-                                "MAE": mc["ma_mae"],
-                                "RMSE": mc["ma_rmse"],
-                                "Top-800 Fast-Mover Recall": f"{mc['ma_top800_recall'] * 100:.2f}%",
-                            },
-                        ]
-                    ))
-
-                st.download_button(
-                    t("t2_download"),
-                    data=series_df.to_csv(index=False).encode("utf-8"),
-                    file_name=f"shellswap_30day_kpi_series_seed{report_dict['seed']}.csv",
-                    mime="text/csv",
-                    help="The exact daily_series rows behind the two charts above -- drop straight into the pitch deck.",
-                )
-
             with st.expander(t("t2_seed_exp")):
                 alt_seed = st.number_input(
                     t("t2_alt_seed"), min_value=1, max_value=9999, value=int(seed) + 1, step=1, key="alt_seed"
                 )
                 if st.button(t("t2_alt_run"), key="alt_seed_run_btn"):
-                    with st.spinner(f"Running 30-day replay with seed {int(alt_seed)}..."):
-                        conn = get_connection(DEFAULT_DB_PATH)
-                        try:
-                            alt_rep = run_30_day_replay(
-                                conn, seed=int(alt_seed), move_cost_per_move_m=float(move_cost_m)
-                            )
-                            st.session_state["alt_replay_report"] = alt_rep.to_dict()
-                        finally:
-                            conn.close()
+                    alt_dict = _run_replay_with_live_progress(
+                        run_30_day_replay,
+                        seed=int(alt_seed),
+                        move_cost_per_move_m=float(move_cost_m),
+                    )
+                    st.session_state["alt_replay_report"] = alt_dict
                     st.success(f"Overlay run complete for seed {int(alt_seed)}.")
 
                 alt_report = st.session_state.get("alt_replay_report")
@@ -1371,6 +1559,193 @@ def main() -> None:
                         f"{report_dict['zone_a_fast_day30_shellswap_pct']}% · "
                         f"seed {alt_report['seed']} -> {alt_report['zone_a_fast_day30_shellswap_pct']}%"
                     )
+
+    # ------------------------------------------------------------------
+    # TAB 3: STRESS & EXCEPTION TESTS (individually runnable)
+    # ------------------------------------------------------------------
+    with tab_stress:
+        st.subheader(t("ts_title"))
+        st.markdown(t("ts_intro"))
+
+        section(t("ts_sec_replays"), step=1)
+
+        # ---- Stress Replay A: +30% Order Surge + Blocked Zone A Aisles (1-2) ----
+        stress_a_cache = DEFAULT_PROCESSED_DIR / "stress_surge_blocked_report.json"
+        with st.container(border=True):
+            st.markdown(f"#### {t('ts_a_title')}")
+            st.markdown(t("ts_a_desc"))
+            if st.button(t("ts_a_btn"), type="primary", key="run_stress_a_btn"):
+                rep_a = _run_replay_with_live_progress(
+                    run_stress_surge_and_blocked_aisles,
+                    seed=int(seed),
+                    move_cost_per_move_m=float(move_cost_m),
+                    save_report_path=stress_a_cache,
+                )
+                st.session_state["stress_a_report"] = rep_a
+                st.success("Stress A complete.")
+            rep_a = st.session_state.get("stress_a_report")
+            if rep_a is None and stress_a_cache.exists():
+                rep_a = json.loads(stress_a_cache.read_text(encoding="utf-8"))
+            if rep_a is None:
+                st.caption(t("ts_not_run"))
+            else:
+                table(
+                    pd.DataFrame(
+                        [
+                            {
+                                "Input": "+30% orders, 7–10 vacancies/day, Aisles 1–2 blocked (40% of Zone A closed)",
+                                "Baseline (No-Reslot)": f"Zone A fast: {rep_a['zone_a_fast_day30_control_pct']}% · 0 re-slotting",
+                                "ShellSwap Result": (
+                                    f"Zone A fast: {rep_a['zone_a_fast_day30_shellswap_pct']}% · "
+                                    f"{rep_a['total_chains_proposed']} chains ({rep_a.get('total_moves_executed', 0)} moves)"
+                                ),
+                                "Metric": (
+                                    f"Day-30 travel: -{rep_a['day30_travel_reduction_pct']}% "
+                                    f"(cum. -{rep_a['cumulative_travel_reduction_pct']}%) · "
+                                    f"{rep_a['rule_violations']} violations"
+                                ),
+                            }
+                        ]
+                    )
+                )
+                _render_replay_results(rep_a, skus_df, key_prefix="stress_a", show_model_details=False)
+
+        # ---- Stress Replay B: 30% Noisy Demand + 10% Missing Stock Records ----
+        stress_b_cache = DEFAULT_PROCESSED_DIR / "stress_noisy_data_report.json"
+        with st.container(border=True):
+            st.markdown(f"#### {t('ts_b_title')}")
+            st.markdown(t("ts_b_desc"))
+            if st.button(t("ts_b_btn"), type="primary", key="run_stress_b_btn"):
+                rep_b = _run_replay_with_live_progress(
+                    run_stress_noisy_and_missing_records,
+                    seed=int(seed),
+                    move_cost_per_move_m=float(move_cost_m),
+                    save_report_path=stress_b_cache,
+                )
+                st.session_state["stress_b_report"] = rep_b
+                st.success("Stress B complete.")
+            rep_b = st.session_state.get("stress_b_report")
+            if rep_b is None and stress_b_cache.exists():
+                rep_b = json.loads(stress_b_cache.read_text(encoding="utf-8"))
+            if rep_b is None:
+                st.caption(t("ts_not_run"))
+            else:
+                table(
+                    pd.DataFrame(
+                        [
+                            {
+                                "Input": "30% SKUs with 0.1×–2.5× forecast noise + 10% SKUs missing stock/pick feed",
+                                "Baseline (No-Reslot)": f"Zone A fast: {rep_b['zone_a_fast_day30_control_pct']}% · evaluated on true picks",
+                                "ShellSwap Result": (
+                                    f"Zone A fast: {rep_b['zone_a_fast_day30_shellswap_pct']}% · "
+                                    f"{rep_b['total_chains_proposed']} chains ({rep_b.get('total_moves_executed', 0)} moves)"
+                                ),
+                                "Metric": (
+                                    f"True Day-30 travel: -{rep_b['day30_travel_reduction_pct']}% "
+                                    f"(cum. -{rep_b['cumulative_travel_reduction_pct']}%) · "
+                                    f"{rep_b['rule_violations']} violations"
+                                ),
+                            }
+                        ]
+                    )
+                )
+                _render_replay_results(rep_b, skus_df, key_prefix="stress_b", show_model_details=False)
+
+        st.divider()
+        section(t("ts_sec_checks"), step=2)
+
+        sku_desc_map_stress = dict(zip(skus_df["sku_id"], skus_df["description"]))
+        sc1_col, sc2_col = st.columns(2)
+        with sc1_col:
+            with st.container(border=True):
+                st.markdown(f"**{t('ts_c1_title')}**")
+                st.caption("Triggers a December-peak vacancy in Zone D and verifies a valid 3–5 move profitable chain.")
+                if st.button(t("ts_c1_btn"), key="run_check_1_btn"):
+                    with st.spinner("Running Check 1 on isolated DB clone…"):
+                        st.session_state["check_1_res"] = run_scenario_1_seasonal_surge(DEFAULT_DB_PATH)
+                res1 = st.session_state.get("check_1_res")
+                if res1 is None:
+                    st.caption(t("ts_not_run"))
+                else:
+                    st.success(
+                        f"PASSED · Vacancy `{res1['vacancy_bin_id']}` · {res1['chain_length']} moves · "
+                        f"Saved `{res1['net_delta_d_m']:+.1f} m/day` (cost `{res1['move_cost_m']:.1f}`)"
+                    )
+                    st.markdown(
+                        move_list(
+                            "".join(
+                                step_card(
+                                    m["step"],
+                                    m["sku_id"],
+                                    str(sku_desc_map_stress.get(m["sku_id"], ""))[:40],
+                                    m["from_bin"],
+                                    m["to_bin"],
+                                    m["d_old_m"],
+                                    m["d_new_m"],
+                                )
+                                for m in res1["moves"]
+                            )
+                        ),
+                        unsafe_allow_html=True,
+                    )
+
+            with st.container(border=True):
+                st.markdown(f"**{t('ts_c3_title')}**")
+                st.caption("Verifies Reject leaves SQLite bit-for-bit unchanged, while Approve commits atomically + logs audit.")
+                if st.button(t("ts_c3_btn"), key="run_check_3_btn"):
+                    with st.spinner("Running Check 3 on isolated DB clone…"):
+                        st.session_state["check_3_res"] = run_scenario_3_human_gate(DEFAULT_DB_PATH)
+                res3 = st.session_state.get("check_3_res")
+                if res3 is None:
+                    st.caption(t("ts_not_run"))
+                else:
+                    st.success(
+                        f"PASSED · Vacancy `{res3['vacancy_bin_id']}` · "
+                        f"DB unchanged after Reject: `{res3['db_unchanged_after_reject']}` · "
+                        f"DB updated after Approve: `{res3['db_updated_after_approve']}`"
+                    )
+                    table(
+                        pd.DataFrame(res3["audit_entries"])[
+                            ["id", "action", "approver", "vacancy_bin_id", "net_delta_d_m", "notes"]
+                        ]
+                    )
+
+        with sc2_col:
+            with st.container(border=True):
+                st.markdown(f"**{t('ts_c2_title')}**")
+                st.caption("Blocks Aisle 1 and injects a 150 picks/day frozen SKU spike; proves validator blocks unsafe moves.")
+                if st.button(t("ts_c2_btn"), key="run_check_2_btn"):
+                    with st.spinner("Running Check 2 on isolated DB clone…"):
+                        st.session_state["check_2_res"] = run_scenario_2_constraint_safety(DEFAULT_DB_PATH)
+                res2 = st.session_state.get("check_2_res")
+                if res2 is None:
+                    st.caption(t("ts_not_run"))
+                else:
+                    st.success(
+                        f"PASSED · Blocked Aisle `{res2['blocked_aisle']}` & frozen SKU `{res2['injected_frozen_sku']}` "
+                        f"respected · {res2['chain_length']} safe moves proposed"
+                    )
+                    st.caption("Unsafe moves explicitly blocked by zero-ML validator:")
+                    st.code(
+                        "\n".join(res2["unsafe_temp_rejected"] + res2["unsafe_aisle_rejected"]),
+                        language="text",
+                    )
+
+            with st.container(border=True):
+                st.markdown(f"**{t('ts_c4_title')}**")
+                st.caption("Sets move-effort cost above max possible benefit; verifies solver returns 'No Chain' cleanly.")
+                if st.button(t("ts_c4_btn"), key="run_check_4_btn"):
+                    with st.spinner("Running Check 4 on isolated DB clone…"):
+                        st.session_state["check_4_res"] = run_scenario_4_no_chain_needed(DEFAULT_DB_PATH)
+                res4 = st.session_state.get("check_4_res")
+                if res4 is None:
+                    st.caption(t("ts_not_run"))
+                else:
+                    st.success(
+                        f"PASSED · Vacancy `{res4['vacancy_bin_id']}` · "
+                        f"Prohibitive cost `{res4['move_cost_per_move_m']:,.0f} m/day` → `chain_proposed = False`"
+                    )
+                    st.caption(res4["plain_summary"])
 
     # TAB 3: FLOORPLAN & AUDIT LOG
     # ------------------------------------------------------------------
@@ -1579,12 +1954,12 @@ def main() -> None:
                                     rule_config=rule_config,
                                     max_moves=rule_config.max_chain_depth,
                                 )
-                                st.session_state["scn_active_vacancy"] = bin_id
-                                st.session_state["scn_active_chain"] = chain
                                 st.session_state["scn_excluded_bins"] = set()
                                 st.session_state["scn_alt_count"] = 1
                                 st.session_state.pop("scn_db_proof", None)
                                 if chain is not None:
+                                    st.session_state["scn_active_vacancy"] = bin_id
+                                    st.session_state["scn_active_chain"] = chain
                                     affected = sorted(
                                         {bin_id} | {m.to_bin for m in chain.moves} | {m.from_bin for m in chain.moves}
                                     )
@@ -1596,6 +1971,8 @@ def main() -> None:
                                     )
                                 else:
                                     release_held_bin(conn, bin_id)
+                                    st.session_state.pop("scn_active_vacancy", None)
+                                    st.session_state.pop("scn_active_chain", None)
                                     st.session_state["scn_log"].append(
                                         t("log_nochain", s=new_step, b=bin_id, z=zone)
                                     )

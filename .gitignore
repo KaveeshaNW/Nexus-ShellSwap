@@ -10,7 +10,13 @@ __pycache__/
 
 # Local data and generated SQLite mirrors
 data/raw/
-data/processed/
+data/processed/*
+!data/processed/retail_sku_catalog.csv
+!data/processed/retail_daily_picks.csv.gz
+!data/processed/model_comparison.json
+!data/processed/replay_report.json
+!data/processed/stress_surge_blocked_report.json
+!data/processed/stress_noisy_data_report.json
 *.db
 *.sqlite
 *.sqlite3

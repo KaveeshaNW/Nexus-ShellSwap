@@ -8,7 +8,11 @@ import numpy as np
 import pandas as pd
 
 from shellswap.db import get_connection
-from shellswap.simulation import run_30_day_replay
+from shellswap.simulation import (
+    run_30_day_replay,
+    run_stress_noisy_and_missing_records,
+    run_stress_surge_and_blocked_aisles,
+)
 from shellswap.solver import solve_vacancy_chain
 from shellswap.validator import SwapMove, validate_chain
 from shellswap.warehouse_gen import initialize_warehouse_db
@@ -117,3 +121,47 @@ def test_1000_chains_zero_rule_violations_with_edge_cases(tmp_path: Path) -> Non
                 blocked_aisles=blocked_aisles,
             )
             assert res.is_valid, f"Solver emitted invalid chain: {res.violations}"
+
+
+def test_stress_replays_and_progress_callback(tmp_path: Path) -> None:
+    """Verify both 30-day stress replays stay rule-safe, beat baseline, and fire day callbacks."""
+    db_path = tmp_path / "stress_replay.db"
+    demand = _make_synthetic_demand(n_skus=4000, n_days=120, seed=42)
+    initialize_warehouse_db(
+        db_path=db_path,
+        mirror_dir=None,
+        seed=42,
+        catalog_picks=demand,
+    )
+
+    seen_days: list[int] = []
+    conn = get_connection(db_path)
+    try:
+        rep_a = run_stress_surge_and_blocked_aisles(
+            conn,
+            seed=42,
+            on_day_complete=lambda info: seen_days.append(info["day_num"]),
+        )
+        rep_b = run_stress_noisy_and_missing_records(conn, seed=42)
+    finally:
+        conn.close()
+
+    assert len(seen_days) == 30
+    assert rep_a.rule_violations == 0
+    assert rep_a.blocked_aisles == [1, 2]
+    assert rep_a.day30_travel_reduction_pct > 0.0
+    assert len(rep_a.day_events) == 30
+    assert len(rep_a.zone_summary_before) == 4
+    assert len(rep_a.zone_summary_after) == 4
+    # Ensure zero moves in Stress A ever touched blocked aisles 1 or 2
+    for ev in rep_a.day_events:
+        for ch in ev["chains"]:
+            for mv in ch["moves"]:
+                from_aisle = int(mv["from_bin"].split("-")[1])
+                to_aisle = int(mv["to_bin"].split("-")[1])
+                assert from_aisle not in (1, 2)
+                assert to_aisle not in (1, 2)
+
+    assert rep_b.rule_violations == 0
+    assert rep_b.day30_travel_reduction_pct > 0.0
+    assert len(rep_b.day_events) == 30

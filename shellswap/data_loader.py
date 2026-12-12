@@ -121,13 +121,16 @@ def build_demand_panel(
     processed_dir.mkdir(parents=True, exist_ok=True)
     catalog_cache = processed_dir / "retail_sku_catalog.csv"
     picks_cache = processed_dir / "retail_daily_picks.csv"
+    picks_gz_cache = processed_dir / "retail_daily_picks.csv.gz"
 
     total_days = history_days + replay_days
-    if not force_rebuild and catalog_cache.exists() and picks_cache.exists():
-        catalog_df = pd.read_csv(catalog_cache)
-        picks_df = pd.read_csv(picks_cache)
-        if len(catalog_df) == n_skus and picks_df["day_idx"].nunique() == total_days:
-            return catalog_df, picks_df
+    if not force_rebuild and catalog_cache.exists():
+        picks_src = picks_cache if picks_cache.exists() else (picks_gz_cache if picks_gz_cache.exists() else None)
+        if picks_src is not None:
+            catalog_df = pd.read_csv(catalog_cache)
+            picks_df = pd.read_csv(picks_src)
+            if len(catalog_df) == n_skus and picks_df["day_idx"].nunique() == total_days:
+                return catalog_df, picks_df
 
     xlsx_path = download_online_retail_ii(raw_dir=raw_dir)
     cleaned = load_cleaned_transactions(xlsx_path)
@@ -231,4 +234,5 @@ def build_demand_panel(
 
     catalog_df.to_csv(catalog_cache, index=False)
     picks_df.to_csv(picks_cache, index=False)
+    picks_df.to_csv(picks_gz_cache, index=False, compression="gzip")
     return catalog_df, picks_df

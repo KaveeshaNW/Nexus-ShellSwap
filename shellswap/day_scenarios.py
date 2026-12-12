@@ -1,12 +1,11 @@
-"""Five precoded, step-by-step 'live shift' scenarios for Tab 5 of the dashboard.
+"""Five precoded, step-by-step 'live shift' scenarios for the Shift Simulation tab.
 
-Unlike the 3 scenarios in `scenarios.py` (which exist to *prove* correctness on a single
-triggered vacancy each, each on its own throwaway DB clone), these exist to *demonstrate the
-real trigger model*: a bin empties on ordinary dispatch at a scripted step, ShellSwap detects
-it and pushes a proposed chain onto the dashboard automatically, and the planner still has to
-Approve / Reject / ask for an alternative before anything is written. These run on the same
-shared warehouse database as Tab 1 (reset to Day-0 when a scenario starts), so every decision
-is immediately visible in Tab 1's KPI strip and Tab 4's audit log.
+Unlike the 4 verification checks in `scenarios.py` (which prove correctness on a single
+triggered vacancy each on throwaway DB clones), these demonstrate the live trigger model:
+a bin empties on ordinary dispatch at a scripted step, ShellSwap detects it and pushes a
+proposed chain onto the Operations desk for human Approve / Reject / Alternative review.
+These run on their own isolated warehouse database (`TAB5_DB_PATH`) so stepping through a
+shift simulation never resets or disturbs the live warehouse (`data/shellswap.db`).
 """
 
 from __future__ import annotations
