@@ -13,8 +13,7 @@ import pandas as pd
 import streamlit as st
 
 from shellswap.data_loader import DEFAULT_PROCESSED_DIR
-from shellswap.day_scenarios import SCENARIOS, pick_deterministic_vacancy_bin
-from shellswap.db import DEFAULT_DB_PATH, DEFAULT_MIRROR_DIR, TAB5_DB_PATH, get_connection, init_schema
+from shellswap.db import DEFAULT_DB_PATH, DEFAULT_MIRROR_DIR, get_connection, init_schema
 from shellswap.forecaster import FastMoverForecaster, build_standing_candidate_queue
 from shellswap.gate import (
     StaleStateError,
@@ -1033,13 +1032,8 @@ def main() -> None:
         return
 
     ensure_db_ready(DEFAULT_DB_PATH, seed=42)
-    ensure_db_ready(TAB5_DB_PATH, seed=42)
 
-    # Tab 4's "Open This Bin in Tab 1 Glance" button can't write directly into
-    # st.session_state["glance_query"] once Tab 1 has already instantiated that
-    # text_input widget this run -- Streamlit forbids mutating a widget's key after
-    # it's been created. So it stages the value here, and we apply it before Tab 1
-    # renders (i.e. before the widget exists yet in this script run).
+    # Layout & Audit's "Inspect decision" button stages the bin here before Tab 1 renders.
     if "glance_query_pending" in st.session_state:
         st.session_state["glance_query"] = st.session_state.pop("glance_query_pending")
 
@@ -1164,13 +1158,10 @@ def main() -> None:
         conn.close()
 
     # Bins flagged 'held' by something other than this dashboard's own manual trigger
-    # or Tab 5's scripted playback -- chiefly the POS/Inventory demo app (pos_app.py)
-    # writing into this same shared database. A real planner would be notified by
-    # their WMS; here, this banner stands in for that notification.
-    tracked_vacancies = {
-        st.session_state.get("active_vacancy"),
-        st.session_state.get("scn_active_vacancy"),
-    }
+    # -- chiefly the POS/Inventory demo app (pos_app.py / ?view=pos) writing into this
+    # same shared database. A real planner would be notified by their WMS; here, this
+    # banner stands in for that notification.
+    tracked_vacancies = {st.session_state.get("active_vacancy")}
     external_held_df = bins_df[
         (bins_df["status"] == "held") & (~bins_df["bin_id"].isin(tracked_vacancies))
     ]
@@ -1178,7 +1169,6 @@ def main() -> None:
     # ---- Header + first-glance summary -------------------------------------
     waiting = (
         int(st.session_state.get("active_vacancy") is not None)
-        + int(st.session_state.get("scn_active_chain") is not None)
         + int(st.session_state.get("active_relocation") is not None)
         + len(external_held_df)
     )
@@ -1211,8 +1201,8 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    tab1, tab2, tab_stress, tab3, tab4 = st.tabs(
-        [t("tab1"), t("tab2"), t("tab_stress"), t("tab3"), t("tab4")]
+    tab1, tab2, tab_stress, tab3 = st.tabs(
+        [t("tab1"), t("tab2"), t("tab_stress"), t("tab3")]
     )
 
     # ------------------------------------------------------------------
@@ -1431,13 +1421,12 @@ def main() -> None:
         with right_col:
             section(t("t1_step3"), step=3)
             manual_pending = st.session_state.get("active_vacancy") is not None
-            scn_pending = st.session_state.get("scn_active_vacancy") is not None
             reloc_pending = (
                 st.session_state.get("active_relocation") is not None
                 or st.session_state.get("relocation_not_found_bin") is not None
             )
 
-            if not manual_pending and not scn_pending and not reloc_pending:
+            if not manual_pending and not reloc_pending:
                 st.info(t("t1_idle"))
 
             if manual_pending:
@@ -1454,26 +1443,8 @@ def main() -> None:
                     rule_config=rule_config,
                 )
 
-            if scn_pending:
-                scn_id = st.session_state.get("scn_id")
-                scn_step = st.session_state.get("scn_step")
-                scn_name = SCENARIOS.get(scn_id, {}).get("name", "")
-                if manual_pending:
-                    st.divider()
-                subhead(t("t1_from_scn", id=scn_id, name=scn_name, step=scn_step))
-                _render_vacancy_review(
-                    TAB5_DB_PATH,
-                    skus_df,
-                    predicted_picks,
-                    float(move_cost_m),
-                    blocked_aisles,
-                    key_prefix="scn",
-                    mirror_dir=None,
-                    rule_config=rule_config,
-                )
-
             if reloc_pending:
-                if manual_pending or scn_pending:
+                if manual_pending:
                     st.divider()
                 subhead(t("t1_reloc_head"))
                 _render_relocation_review(
@@ -1485,12 +1456,11 @@ def main() -> None:
                 )
 
             # Proof panels show the LAST decision's result -- deliberately NOT gated on
-            # manual_pending/scn_pending, because Approve/Reject clears the pending vacancy
+            # manual_pending, because Approve/Reject clears the pending vacancy
             # on success, which would otherwise hide the very proof it just computed.
-            if st.session_state.get("db_proof") or st.session_state.get("scn_db_proof") or st.session_state.get("reloc_db_proof"):
+            if st.session_state.get("db_proof") or st.session_state.get("reloc_db_proof"):
                 st.divider()
                 _render_db_proof_panel(key_prefix="")
-                _render_db_proof_panel(key_prefix="scn")
                 _render_db_proof_panel(key_prefix="reloc")
 
         st.divider()
@@ -1873,127 +1843,6 @@ def main() -> None:
                 jump_row = audit_df.loc[audit_df["id"] == jump_result].iloc[0]
                 st.caption(t("t4_jump_cap", b=jump_row["vacancy_bin_id"]))
                 _render_decision_changes(DEFAULT_DB_PATH, jump_row)
-
-    # ------------------------------------------------------------------
-    # TAB 4: LIVE SHIFT PLAYBACK (5 scripted multi-step day scenarios)
-    # ------------------------------------------------------------------
-    with tab4:
-        st.subheader(t("t5_title"))
-        st.markdown(t("t5_intro"))
-        st.info(t("t5_warn"))
-        scenario_ids = sorted(SCENARIOS.keys())
-        scenario_choice = st.selectbox(
-            t("t5_choose"),
-            options=scenario_ids,
-            format_func=lambda i: t(
-                "t5_fmt",
-                i=i,
-                name=SCENARIOS[i]["name"],
-                s=SCENARIOS[i]["total_steps"],
-                v=len(SCENARIOS[i]["vacancies"]),
-            ),
-            key="scn_choice",
-        )
-        spec = SCENARIOS[scenario_choice]
-
-        if st.button(t("t5_start"), type="primary", key="scn_start_btn"):
-            with st.spinner(t("t5_spinner")):
-                initialize_warehouse_db(db_path=TAB5_DB_PATH, seed=int(seed))
-            st.session_state["scn_id"] = scenario_choice
-            st.session_state["scn_step"] = 0
-            st.session_state["scn_log"] = []
-            for key in (
-                "scn_active_vacancy", "scn_active_chain", "scn_db_proof",
-                "scn_excluded_bins", "scn_alt_count", "scn_no_more_alternatives",
-            ):
-                st.session_state.pop(key, None)
-            st.success(t("t5_started", name=spec["name"]))
-            st.rerun()
-
-        if st.session_state.get("scn_id") != scenario_choice:
-            st.info(t("t5_idle"))
-        else:
-            step = st.session_state.get("scn_step", 0)
-            total_steps = spec["total_steps"]
-            pending = st.session_state.get("scn_active_chain") is not None
-
-            st.progress(min(1.0, step / total_steps) if total_steps else 0.0)
-            prog_c1, prog_c2 = st.columns([3, 1])
-            with prog_c1:
-                st.markdown(t("t5_step", s=step, t=total_steps, name=spec["name"]))
-            with prog_c2:
-                if st.button(
-                    t("t5_next"),
-                    type="primary",
-                    key="scn_next_btn",
-                    width="stretch",
-                    disabled=pending or step >= total_steps,
-                    help="Disabled while a proposed chain is awaiting your decision below, "
-                         "or once the scenario's last step has been reached.",
-                ):
-                    new_step = step + 1
-                    zone = spec["vacancies"].get(new_step)
-                    conn = get_connection(TAB5_DB_PATH)
-                    try:
-                        if zone is None:
-                            st.session_state["scn_log"].append(t("log_routine", s=new_step))
-                        else:
-                            bin_id = pick_deterministic_vacancy_bin(conn, zone)
-                            if bin_id is None:
-                                st.session_state["scn_log"].append(t("log_none_left", s=new_step, z=zone))
-                            else:
-                                hold_vacancy_bin(conn, bin_id, force_empty_if_occupied=True)
-                                bins_by_id, skus_by_id = load_state_dicts(conn)
-                                chain = solve_vacancy_chain(
-                                    bin_id,
-                                    bins_by_id=bins_by_id,
-                                    skus_by_id=skus_by_id,
-                                    predicted_picks=predicted_picks,
-                                    move_cost_per_move_m=float(move_cost_m),
-                                    blocked_aisles=blocked_aisles,
-                                    rule_config=rule_config,
-                                    max_moves=rule_config.max_chain_depth,
-                                )
-                                st.session_state["scn_excluded_bins"] = set()
-                                st.session_state["scn_alt_count"] = 1
-                                st.session_state.pop("scn_db_proof", None)
-                                if chain is not None:
-                                    st.session_state["scn_active_vacancy"] = bin_id
-                                    st.session_state["scn_active_chain"] = chain
-                                    affected = sorted(
-                                        {bin_id} | {m.to_bin for m in chain.moves} | {m.from_bin for m in chain.moves}
-                                    )
-                                    st.session_state["scn_pending_proof_bin_ids"] = affected
-                                    st.session_state["scn_pending_proof_before"] = _fetch_bin_rows(TAB5_DB_PATH, affected)
-                                    st.session_state["scn_pending_proof_stamp_before"] = _db_file_stamp(TAB5_DB_PATH)
-                                    st.session_state["scn_log"].append(
-                                        t("log_chain", s=new_step, b=bin_id, z=zone, n=len(chain.moves))
-                                    )
-                                else:
-                                    release_held_bin(conn, bin_id)
-                                    st.session_state.pop("scn_active_vacancy", None)
-                                    st.session_state.pop("scn_active_chain", None)
-                                    st.session_state["scn_log"].append(
-                                        t("log_nochain", s=new_step, b=bin_id, z=zone)
-                                    )
-                        st.session_state["scn_step"] = new_step
-                    finally:
-                        conn.close()
-                    st.rerun()
-
-            if step >= total_steps and not pending:
-                st.success(t("t5_done"))
-
-            if pending:
-                st.warning(t("t5_pending"))
-
-            st.divider()
-            subhead(t("t5_log"))
-            log = st.session_state.get("scn_log", [])
-            if not log:
-                st.caption(t("t5_log_none"))
-            else:
-                st.markdown(log_list(list(reversed(log))), unsafe_allow_html=True)
 
 
 if __name__ == "__main__":

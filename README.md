@@ -36,7 +36,7 @@ ShellSwap tackles **slotting drift** in cramped mid-sized urban distribution war
 | 6 | Planner console | `app.py`, `ui_text.py` — bilingual (English / සිංහල) dashboard with chain preview, floor map, live 30-day replay, individual stress tests, and audit trail | Human |
 | 7 | Gated commit | `shellswap/gate.py::approve_chain` / `reject_chain` — **Approve** re-verifies live state, commits all moves in one SQLite transaction, appends to `audit_log`; **Reject** leaves bin assignments untouched | Gated write |
 
-**Vacancy triggers are pluggable.** Any process that writes `status = 'held'` into the shared `bins` table counts as a trigger — Tab 1's manual selection, Tab 5's scripted shift simulation, and the standalone **POS/Inventory app** (`pos_app.py`) all produce the exact same event.
+**Vacancy triggers are pluggable.** Any process that writes `status = 'held'` into the shared `bins` table counts as a trigger — Tab 1's manual selection and the **POS/Inventory app** (`pos_app.py` / `/?view=pos`) both produce the exact same event.
 
 ### Two apps, one shared database (local POS demo)
 
@@ -52,7 +52,7 @@ ShellSwap tackles **slotting drift** in cramped mid-sized urban distribution war
               │                      │                      │
       app.py (port 8501)                          pos_app.py (port 8502)
       ShellSwap Warehouse Slotting Console         Inventory & Sales Desk (demo)
-      · 5 Tabs (see below)                         · Stands in for a real POS/WMS
+      · 4 Tabs (see below)                         · Stands in for a real POS/WMS
       · Solves, validates, gates every chain        · "Record Sale" dispenses the
       · Tab 1 watches for bins held by                last unit -> calls the same
         external systems (POS banner ->               hold_vacancy_bin() and logs
@@ -74,7 +74,7 @@ python -m streamlit run pos_app.py --server.port 8502
 
 ---
 
-## Dashboard Guide (`app.py` — 5 Tabs, English & සිංහල)
+## Dashboard Guide (`app.py` — 4 Tabs, English & සිංහල)
 
 1. **Operations** — Shift planner desk:
    - Select any location (dropdown covering Zones A–D, or type any of the 5,000 bin codes directly).
@@ -95,7 +95,6 @@ python -m streamlit run pos_app.py --server.port 8502
      3. *Human Gate Atomicity* — proves **Reject** leaves SQLite bit-for-bit unchanged and **Approve** commits atomically with an `audit_log` entry.
      4. *"No Chain" Under Prohibitive Move Cost* — verifies the solver returns `None` rather than forcing unprofitable moves.
 4. **Layout & Audit** — Fast-mover slotting heatmap (aisle × level), zone occupancy summary, full `audit_log`, and **Inspect decision** to view the exact moves applied (or rejected) for any past decision alongside current live bin state.
-5. **Shift Simulation** — 5 scripted, multi-step shift scenarios running on an isolated database (`data/shellswap_tab5.db`) so stepping through a demo shift never disturbs the live warehouse.
 
 ---
 
@@ -134,7 +133,7 @@ To deploy on **Streamlit Community Cloud**:
 ## Project Structure
 
 ```
-app.py                      Main ShellSwap Dashboard (5 tabs, English/සිංහල, port 8501)
+app.py                      Main ShellSwap Dashboard (4 tabs, English/සිංහල, port 8501)
 ui_text.py                  Bilingual copy (EN/SI), CSS theme, and HTML card components
 pos_app.py                  Standalone POS/Inventory demo app (shares data/shellswap.db, port 8502)
 setup_and_run.bat           One-command Windows setup + verification + UI launch
