@@ -1,0 +1,29 @@
+name: Keep website awake
+
+# Streamlit Community Cloud sleeps after 12 hours without visitors.
+# Runs every 6 hours (not 11) because GitHub can delay or skip scheduled runs.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-awake
+
+jobs:
+  visit:
+    # Only run in the fork that hosts the website.
+    if: github.repository == 'KaveeshaNW/Nexus-ShellSwap'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install playwright
+      - run: playwright install --with-deps chromium
+      - run: python scripts/keep_awake.py
